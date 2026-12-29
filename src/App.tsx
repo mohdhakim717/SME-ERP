@@ -1,41 +1,50 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useLiveQuery } from 'dexie-react-hooks';
 import {
   ClipboardCheck,
   FileSpreadsheet,
+  KeyRound,
   LayoutDashboard,
+  LogOut,
+  MapPin,
   Menu,
   Receipt,
   RefreshCw,
+  ShieldCheck,
   Users,
   WifiOff,
   X,
 } from 'lucide-react';
-import { db, flushSyncQueue } from './db/database';
+import { db, ensureSiteGeofences, flushSyncQueue } from './db/database';
 import { seedDatabaseIfEmpty } from './db/seed';
-import type { UserRole } from './types/erp';
+import { clearSession, restoreSession, seedUsersIfEmpty } from './auth/auth';
+import {
+  allowedPages,
+  hasPermission,
+  landingPage,
+  PAGE_LABELS,
+  ROLE_INFO,
+  type PageId,
+  type Permission,
+} from './auth/permissions';
+import type { UserAccount } from './types/erp';
+import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
+import { CheckInPage } from './pages/CheckInPage';
 import { SiteOpsPage } from './pages/SiteOpsPage';
 import { ProcurementPage } from './pages/ProcurementPage';
 import { FinancePage } from './pages/FinancePage';
 import { HRPayrollPage } from './pages/HRPayrollPage';
+import { UsersPage } from './pages/UsersPage';
 import { SyncCenterPage } from './pages/SyncCenterPage';
-
-type PageId = 'dashboard' | 'site-ops' | 'procurement' | 'finance' | 'hr' | 'sync';
-
-const ROLES: UserRole[] = [
-  'Director',
-  'Quantity Surveyor',
-  'Site Engineer',
-  'Procurement',
-  'Accounts',
-  'HR',
-];
+import { ChangePinModal } from './components/ChangePinModal';
 
 export default function App() {
+  const [user, setUser] = useState<UserAccount | null>(null);
+  const [loginNotice, setLoginNotice] = useState<string | null>(null);
   const [page, setPage] = useState<PageId>('dashboard');
-  const [role, setRole] = useState<UserRole>('Director');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [showChangePin, setShowChangePin] = useState(false);
   const [browserOnline, setBrowserOnline] = useState(navigator.onLine);
   const [simulatedOffline, setSimulatedOffline] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
@@ -45,15 +54,31 @@ export default function App() {
   const isOnline = browserOnline && !simulatedOffline;
   const pendingSync = useLiveQuery(() => db.syncQueue.where('status').equals('pending').count(), []) ?? 0;
 
-  function notify(message: string) {
+  // Keep current signed-in user record live (e.g. if suspended or role changed in another tab)
+  const liveUser = useLiveQuery(
+    async () => (user ? db.users.get(user.id) : undefined),
+    [user?.id]
+  );
+
+  const notify = useCallback((message: string) => {
     setToast(message);
     window.setTimeout(() => {
       setToast((prev) => (prev === message ? null : prev));
     }, 3400);
-  }
+  }, []);
 
   useEffect(() => {
-    seedDatabaseIfEmpty().then(() => setReady(true));
+    (async () => {
+      await seedDatabaseIfEmpty();
+      await ensureSiteGeofences();
+      await seedUsersIfEmpty();
+      const restored = await restoreSession();
+      if (restored) {
+        setUser(restored);
+        setPage(landingPage(restored.role));
+      }
+      setReady(true);
+    })();
 
     const handleOnline = async () => {
       setBrowserOnline(true);
@@ -73,22 +98,49 @@ export default function App() {
       window.removeEventListener('online', handleOnline);
       window.removeEventListener('offline', handleOffline);
     };
-  }, []);
+  }, [notify]);
+
+  const activeUser = liveUser ?? user;
+
+  // If account was suspended while signed in, sign out immediately
+  useEffect(() => {
+    if (liveUser && liveUser.status !== 'Active') {
+      clearSession();
+      setUser(null);
+      setLoginNotice('Your account has been suspended.');
+    }
+  }, [liveUser]);
+
+  const can = useCallback(
+    (perm: Permission) => (activeUser ? hasPermission(activeUser.role, perm) : false),
+    [activeUser]
+  );
 
   function navigate(target: string) {
-    setPage(target as PageId);
+    if (!activeUser) return;
+    const id = target as PageId;
+    if (!hasPermission(activeUser.role, `view:${id}`)) {
+      notify('Your role does not have access to that module.');
+      return;
+    }
+    setPage(id);
     setSidebarOpen(false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
-  const pageTitle: Record<PageId, string> = {
-    dashboard: 'Executive Overview',
-    'site-ops': 'Site & Project Ops',
-    procurement: 'Procurement & QS',
-    finance: 'Finance & MyInvois',
-    hr: 'HR & Statutory Payroll',
-    sync: 'Offline Sync Center',
-  };
+  function handleLogin(account: UserAccount) {
+    setUser(account);
+    setLoginNotice(null);
+    setPage(landingPage(account.role));
+    notify(`Signed in as ${account.name} (${account.role}).`);
+  }
+
+  function handleLogout() {
+    clearSession();
+    setUser(null);
+    setShowChangePin(false);
+    setSidebarOpen(false);
+  }
 
   if (!ready) {
     return (
@@ -97,6 +149,39 @@ export default function App() {
       </div>
     );
   }
+
+  if (!activeUser) {
+    return <LoginPage onLogin={handleLogin} notice={loginNotice} />;
+  }
+
+  const visiblePages = allowedPages(activeUser.role);
+  const currentPage: PageId = visiblePages.includes(page) ? page : landingPage(activeUser.role);
+
+  const navIcon: Record<PageId, React.ReactNode> = {
+    dashboard: <LayoutDashboard size={17} />,
+    checkin: <MapPin size={17} />,
+    'site-ops': <ClipboardCheck size={17} />,
+    procurement: <FileSpreadsheet size={17} />,
+    finance: <Receipt size={17} />,
+    hr: <Users size={17} />,
+    users: <ShieldCheck size={17} />,
+    sync: <RefreshCw size={17} />,
+  };
+
+  const navShort: Record<PageId, string> = {
+    dashboard: 'Home',
+    checkin: 'Check-In',
+    'site-ops': 'Site',
+    procurement: 'QS/PO',
+    finance: 'Finance',
+    hr: 'HR',
+    users: 'Users',
+    sync: 'Sync',
+  };
+
+  const modulePages = (['site-ops', 'procurement', 'finance', 'hr'] as PageId[]).filter((p) => visiblePages.includes(p));
+  const adminPages = (['users', 'sync'] as PageId[]).filter((p) => visiblePages.includes(p));
+  const bottomPages = visiblePages.slice(0, 5);
 
   return (
     <div className="app-shell">
@@ -124,39 +209,61 @@ export default function App() {
         </div>
 
         <nav className="sidebar-nav" aria-label="ERP Navigation">
-          <div className="nav-group-label">Workspace</div>
-          <button type="button" className={`nav-item ${page === 'dashboard' ? 'active' : ''}`} onClick={() => navigate('dashboard')}>
-            <LayoutDashboard size={17} /> Dashboard
-          </button>
+          <div className="nav-group-label">Daily</div>
+          {visiblePages.includes('dashboard') && (
+            <button type="button" className={`nav-item ${currentPage === 'dashboard' ? 'active' : ''}`} onClick={() => navigate('dashboard')}>
+              {navIcon.dashboard} {PAGE_LABELS.dashboard}
+            </button>
+          )}
+          {visiblePages.includes('checkin') && (
+            <button type="button" className={`nav-item ${currentPage === 'checkin' ? 'active' : ''}`} onClick={() => navigate('checkin')}>
+              {navIcon.checkin} {PAGE_LABELS.checkin}
+            </button>
+          )}
 
-          <div className="nav-group-label">Modules (Phases 1–4)</div>
-          <button type="button" className={`nav-item ${page === 'site-ops' ? 'active' : ''}`} onClick={() => navigate('site-ops')}>
-            <ClipboardCheck size={17} /> Site & Project Ops
-          </button>
-          <button type="button" className={`nav-item ${page === 'procurement' ? 'active' : ''}`} onClick={() => navigate('procurement')}>
-            <FileSpreadsheet size={17} /> Procurement & QS
-          </button>
-          <button type="button" className={`nav-item ${page === 'finance' ? 'active' : ''}`} onClick={() => navigate('finance')}>
-            <Receipt size={17} /> Finance & MyInvois
-          </button>
-          <button type="button" className={`nav-item ${page === 'hr' ? 'active' : ''}`} onClick={() => navigate('hr')}>
-            <Users size={17} /> HR & Payroll
-          </button>
+          {modulePages.length > 0 && (
+            <>
+              <div className="nav-group-label">Operations</div>
+              {modulePages.map((id) => (
+                <button key={id} type="button" className={`nav-item ${currentPage === id ? 'active' : ''}`} onClick={() => navigate(id)}>
+                  {navIcon[id]} {PAGE_LABELS[id]}
+                </button>
+              ))}
+            </>
+          )}
 
-          <div className="nav-group-label">Offline Engine</div>
-          <button type="button" className={`nav-item ${page === 'sync' ? 'active' : ''}`} onClick={() => navigate('sync')}>
-            <RefreshCw size={17} /> Sync Queue
-            {pendingSync > 0 && <span className="nav-badge">{pendingSync}</span>}
-          </button>
+          {adminPages.length > 0 && (
+            <>
+              <div className="nav-group-label">System</div>
+              {adminPages.map((id) => (
+                <button key={id} type="button" className={`nav-item ${currentPage === id ? 'active' : ''}`} onClick={() => navigate(id)}>
+                  {navIcon[id]} {PAGE_LABELS[id]}
+                  {id === 'sync' && pendingSync > 0 && <span className="nav-badge">{pendingSync}</span>}
+                </button>
+              ))}
+            </>
+          )}
         </nav>
 
         <div className="sidebar-footer">
           <div className="sidebar-footer-user">
-            <div className="avatar">{role.slice(0, 2).toUpperCase()}</div>
-            <div style={{ minWidth: 0 }}>
-              <div style={{ color: '#fff', fontWeight: 600, fontSize: 12.5 }}>{role}</div>
-              <div style={{ fontSize: 11 }}>BinaCore Sdn Bhd</div>
+            <div className="avatar">{activeUser.name.slice(0, 2).toUpperCase()}</div>
+            <div style={{ minWidth: 0, flex: 1 }}>
+              <div style={{ color: '#fff', fontWeight: 600, fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                {activeUser.name}
+              </div>
+              <div style={{ fontSize: 11 }} className="mono">
+                {activeUser.userId} &middot; {activeUser.role}
+              </div>
             </div>
+          </div>
+          <div className="sidebar-footer-actions">
+            <button type="button" className="sidebar-mini-btn" onClick={() => { setShowChangePin(true); setSidebarOpen(false); }}>
+              <KeyRound size={13} /> Change PIN
+            </button>
+            <button type="button" className="sidebar-mini-btn" onClick={handleLogout}>
+              <LogOut size={13} /> Sign out
+            </button>
           </div>
         </div>
       </aside>
@@ -172,23 +279,13 @@ export default function App() {
             >
               <Menu size={18} />
             </button>
-            <div className="topbar-title">{pageTitle[page]}</div>
+            <div className="topbar-title">{PAGE_LABELS[currentPage]}</div>
           </div>
 
           <div className="topbar-right">
-            <select
-              className="role-select"
-              value={role}
-              onChange={(e) => {
-                setRole(e.target.value as UserRole);
-                notify(`Switched preview role to ${e.target.value}.`);
-              }}
-              aria-label="Preview Role"
-            >
-              {ROLES.map((r) => (
-                <option key={r} value={r}>Role: {r}</option>
-              ))}
-            </select>
+            <span className={`badge ${ROLE_INFO[activeUser.role].badge} topbar-role`}>
+              <span className="mono">{activeUser.userId}</span> &middot; {activeUser.role}
+            </span>
 
             <button
               type="button"
@@ -227,15 +324,18 @@ export default function App() {
             </div>
           )}
 
-          {page === 'dashboard' && <DashboardPage onNavigate={navigate} />}
-          {page === 'site-ops' && <SiteOpsPage isOnline={isOnline} role={role} notify={notify} />}
-          {page === 'procurement' && <ProcurementPage isOnline={isOnline} notify={notify} />}
-          {page === 'finance' && <FinancePage isOnline={isOnline} notify={notify} />}
-          {page === 'hr' && <HRPayrollPage isOnline={isOnline} notify={notify} />}
-          {page === 'sync' && (
+          {currentPage === 'dashboard' && <DashboardPage onNavigate={navigate} />}
+          {currentPage === 'checkin' && <CheckInPage user={activeUser} isOnline={isOnline} can={can} notify={notify} />}
+          {currentPage === 'site-ops' && <SiteOpsPage user={activeUser} isOnline={isOnline} can={can} notify={notify} />}
+          {currentPage === 'procurement' && <ProcurementPage isOnline={isOnline} can={can} notify={notify} />}
+          {currentPage === 'finance' && <FinancePage isOnline={isOnline} can={can} notify={notify} />}
+          {currentPage === 'hr' && <HRPayrollPage user={activeUser} can={can} notify={notify} />}
+          {currentPage === 'users' && <UsersPage user={activeUser} notify={notify} />}
+          {currentPage === 'sync' && (
             <SyncCenterPage
               isOnline={isOnline}
               simulatedOffline={simulatedOffline}
+              can={can}
               onToggleSimulatedOffline={() => {
                 setSimulatedOffline((prev) => {
                   const next = !prev;
@@ -250,22 +350,32 @@ export default function App() {
       </div>
 
       <nav className="bottom-nav" aria-label="Mobile Navigation">
-        <button type="button" className={`bottom-nav-btn ${page === 'dashboard' ? 'active' : ''}`} onClick={() => navigate('dashboard')}>
-          <LayoutDashboard size={18} /> Home
-        </button>
-        <button type="button" className={`bottom-nav-btn ${page === 'site-ops' ? 'active' : ''}`} onClick={() => navigate('site-ops')}>
-          <ClipboardCheck size={18} /> Site
-        </button>
-        <button type="button" className={`bottom-nav-btn ${page === 'procurement' ? 'active' : ''}`} onClick={() => navigate('procurement')}>
-          <FileSpreadsheet size={18} /> QS/PO
-        </button>
-        <button type="button" className={`bottom-nav-btn ${page === 'finance' ? 'active' : ''}`} onClick={() => navigate('finance')}>
-          <Receipt size={18} /> Finance
-        </button>
-        <button type="button" className={`bottom-nav-btn ${page === 'hr' ? 'active' : ''}`} onClick={() => navigate('hr')}>
-          <Users size={18} /> HR
-        </button>
+        {bottomPages.map((id) => (
+          <button
+            key={id}
+            type="button"
+            className={`bottom-nav-btn ${currentPage === id ? 'active' : ''}`}
+            onClick={() => navigate(id)}
+          >
+            {navIcon[id]} {navShort[id]}
+          </button>
+        ))}
       </nav>
+
+      {(activeUser.mustChangePin || showChangePin) && (
+        <ChangePinModal
+          user={activeUser}
+          forced={activeUser.mustChangePin}
+          onDone={() => {
+            setShowChangePin(false);
+            notify('PIN updated successfully.');
+          }}
+          onCancel={() => {
+            if (activeUser.mustChangePin) handleLogout();
+            else setShowChangePin(false);
+          }}
+        />
+      )}
 
       {toast && (
         <div className="toast-stack" role="status" aria-live="polite">

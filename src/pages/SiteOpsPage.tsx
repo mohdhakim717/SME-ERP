@@ -8,17 +8,19 @@ import {
   X,
 } from 'lucide-react';
 import { db, createUuid, enqueueSync } from '../db/database';
-import type { Project, PurchaseRequest, SiteDiary, UserRole } from '../types/erp';
+import type { Project, PurchaseRequest, SiteDiary, UserAccount } from '../types/erp';
+import type { Permission } from '../auth/permissions';
 import { compressImageFile, formatDate, formatRM, todayISO } from '../utils/format';
 import { Modal } from '../components/Modal';
 
 interface SiteOpsPageProps {
   isOnline: boolean;
-  role: UserRole;
+  user: UserAccount;
+  can: (p: Permission) => boolean;
   notify: (msg: string) => void;
 }
 
-export function SiteOpsPage({ isOnline, role, notify }: SiteOpsPageProps) {
+export function SiteOpsPage({ isOnline, user, can, notify }: SiteOpsPageProps) {
   const [tab, setTab] = useState<'projects' | 'diary' | 'pr' | 'stock'>('projects');
   const [search, setSearch] = useState('');
   const [showProjectModal, setShowProjectModal] = useState(false);
@@ -120,7 +122,7 @@ export function SiteOpsPage({ isOnline, role, notify }: SiteOpsPageProps) {
       workSummary: diaryForm.workSummary.trim(),
       issues: diaryForm.issues.trim() || 'None',
       photos: diaryForm.photos,
-      recordedBy: role,
+      recordedBy: user.name,
       syncStatus: isOnline ? 'synced' : 'pending',
       createdAt: new Date().toISOString(),
     };
@@ -146,7 +148,7 @@ export function SiteOpsPage({ isOnline, role, notify }: SiteOpsPageProps) {
       estimatedCost: Number(prForm.estimatedCost) || 0,
       urgency: prForm.urgency,
       requiredDate: prForm.requiredDate,
-      requestedBy: role,
+      requestedBy: user.name,
       status: 'Pending',
       syncStatus: isOnline ? 'synced' : 'pending',
       createdAt: new Date().toISOString(),
@@ -183,17 +185,17 @@ export function SiteOpsPage({ isOnline, role, notify }: SiteOpsPageProps) {
           <p className="page-subtitle">Projects, offline daily site diary with compressed photos, PR approvals & store log</p>
         </div>
         <div className="header-actions">
-          {tab === 'projects' && (
+          {tab === 'projects' && can('project:manage') && (
             <button type="button" className="btn btn-primary" onClick={() => setShowProjectModal(true)}>
               <Plus size={15} /> New Project
             </button>
           )}
-          {tab === 'diary' && (
+          {tab === 'diary' && can('diary:create') && (
             <button type="button" className="btn btn-primary" onClick={() => setShowDiaryModal(true)}>
               <Plus size={15} /> Log Site Diary
             </button>
           )}
-          {tab === 'pr' && (
+          {tab === 'pr' && can('pr:create') && (
             <button type="button" className="btn btn-primary" onClick={() => setShowPRModal(true)}>
               <Plus size={15} /> New Purchase Request
             </button>
@@ -359,7 +361,7 @@ export function SiteOpsPage({ isOnline, role, notify }: SiteOpsPageProps) {
                         </span>
                       </td>
                       <td className="text-right">
-                        {pr.status === 'Pending' && (role === 'Director' || role === 'Procurement' || role === 'Quantity Surveyor') ? (
+                        {pr.status === 'Pending' && can('pr:approve') ? (
                           <div style={{ display: 'inline-flex', gap: 6 }}>
                             <button type="button" className="btn btn-success btn-sm" onClick={() => handlePRStatus(pr, 'Approved')}>
                               <Check size={13} /> Approve
@@ -416,14 +418,18 @@ export function SiteOpsPage({ isOnline, role, notify }: SiteOpsPageProps) {
                         <td className="text-right mono text-muted">{s.minLevel} {s.unit}</td>
                         <td className="text-right mono">{formatRM(s.unitCost)}</td>
                         <td className="text-right">
-                          <div style={{ display: 'inline-flex', gap: 6 }}>
-                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleStockDelta(s.id, -1)}>
-                              -1
-                            </button>
-                            <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleStockDelta(s.id, 10)}>
-                              +10
-                            </button>
-                          </div>
+                          {can('stock:adjust') ? (
+                            <div style={{ display: 'inline-flex', gap: 6 }}>
+                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleStockDelta(s.id, -1)}>
+                                -1
+                              </button>
+                              <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleStockDelta(s.id, 10)}>
+                                +10
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-muted" style={{ fontSize: 12 }}>View only</span>
+                          )}
                         </td>
                       </tr>
                     );

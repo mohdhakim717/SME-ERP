@@ -3,15 +3,17 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { CheckCircle2, Code2, Plus, Printer, Send } from 'lucide-react';
 import { db, createUuid, enqueueSync } from '../db/database';
 import type { Invoice, PettyCashExpense } from '../types/erp';
+import type { Permission } from '../auth/permissions';
 import { buildMyInvoisPayload, compressImageFile, formatDate, formatRM, todayISO } from '../utils/format';
 import { Modal } from '../components/Modal';
 
 interface FinancePageProps {
   isOnline: boolean;
+  can: (p: Permission) => boolean;
   notify: (msg: string) => void;
 }
 
-export function FinancePage({ isOnline, notify }: FinancePageProps) {
+export function FinancePage({ isOnline, can, notify }: FinancePageProps) {
   const [tab, setTab] = useState<'invoices' | 'expenses'>('invoices');
   const [showInvModal, setShowInvModal] = useState(false);
   const [showExpModal, setShowExpModal] = useState(false);
@@ -144,14 +146,16 @@ export function FinancePage({ isOnline, notify }: FinancePageProps) {
           </p>
         </div>
         <div className="header-actions">
-          {tab === 'invoices' ? (
-            <button type="button" className="btn btn-primary" onClick={() => setShowInvModal(true)}>
-              <Plus size={15} /> New Quotation / Invoice
-            </button>
-          ) : (
-            <button type="button" className="btn btn-primary" onClick={() => setShowExpModal(true)}>
-              <Plus size={15} /> Log Petty Cash
-            </button>
+          {can('finance:manage') && (
+            tab === 'invoices' ? (
+              <button type="button" className="btn btn-primary" onClick={() => setShowInvModal(true)}>
+                <Plus size={15} /> New Quotation / Invoice
+              </button>
+            ) : (
+              <button type="button" className="btn btn-primary" onClick={() => setShowExpModal(true)}>
+                <Plus size={15} /> Log Petty Cash
+              </button>
+            )
           )}
         </div>
       </div>
@@ -233,12 +237,12 @@ export function FinancePage({ isOnline, notify }: FinancePageProps) {
                         <button type="button" className="btn btn-secondary btn-sm" onClick={() => setJsonInvoice(inv)} title="View LHDN UBL JSON">
                           <Code2 size={13} />
                         </button>
-                        {inv.docType === 'Invoice' && inv.myInvoisStatus !== 'Valid' && (
+                        {can('finance:manage') && inv.docType === 'Invoice' && inv.myInvoisStatus !== 'Valid' && (
                           <button type="button" className="btn btn-accent btn-sm" onClick={() => handleSubmitMyInvois(inv)}>
                             <Send size={13} /> MyInvois
                           </button>
                         )}
-                        {inv.docType === 'Invoice' && inv.status !== 'Paid' && (
+                        {can('finance:manage') && inv.docType === 'Invoice' && inv.status !== 'Paid' && (
                           <button type="button" className="btn btn-success btn-sm" onClick={() => handleMarkPaid(inv)}>
                             <CheckCircle2 size={13} /> Paid
                           </button>

@@ -1,10 +1,31 @@
 export type UserRole =
+  | 'Admin'
   | 'Director'
   | 'Quantity Surveyor'
   | 'Site Engineer'
+  | 'Site Supervisor'
   | 'Procurement'
   | 'Accounts'
-  | 'HR';
+  | 'HR'
+  | 'Site Worker';
+
+export interface UserAccount {
+  id: string;
+  userId: string; // login ID, e.g. BC-0007
+  name: string;
+  role: UserRole;
+  employeeId?: string;
+  phone?: string;
+  email?: string;
+  pinHash: string;
+  status: 'Active' | 'Suspended';
+  mustChangePin: boolean;
+  failedAttempts: number;
+  lockedUntil?: string;
+  lastLoginAt?: string;
+  createdAt: string;
+  createdBy: string;
+}
 
 export type ProjectStatus = 'Active' | 'Tendering' | 'On Hold' | 'Completed' | 'DLP';
 
@@ -23,6 +44,9 @@ export interface Project {
   progressPct: number;
   status: ProjectStatus;
   siteManager: string;
+  latitude?: number;
+  longitude?: number;
+  geofenceRadiusM?: number;
   updatedAt: string;
   version: number;
 }
@@ -227,6 +251,8 @@ export interface Employee {
   taxStatus: 'Single' | 'Married (Spouse Working)' | 'Married (Spouse Not Working)';
   children: number;
   phone: string;
+  email?: string;
+  joinDate?: string;
   status: 'Active' | 'Inactive';
 }
 
@@ -241,6 +267,16 @@ export interface AttendanceLog {
   overtimeHours: number;
   latitude?: number;
   longitude?: number;
+  checkInAt?: string;
+  checkOutAt?: string;
+  checkOutLatitude?: number;
+  checkOutLongitude?: number;
+  accuracyM?: number;
+  distanceM?: number;
+  withinGeofence?: boolean;
+  selfie?: string;
+  note?: string;
+  userId?: string;
   method: 'GPS PWA' | 'Manual';
   syncStatus: 'synced' | 'pending';
 }

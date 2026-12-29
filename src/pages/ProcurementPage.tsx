@@ -3,15 +3,17 @@ import { useLiveQuery } from 'dexie-react-hooks';
 import { Download, Plus } from 'lucide-react';
 import { db, createUuid, enqueueSync } from '../db/database';
 import type { BQItem, DeliveryOrder, ProgressClaim, PurchaseOrder, VariationOrder } from '../types/erp';
+import type { Permission } from '../auth/permissions';
 import { exportToCSV, formatDate, formatRM, todayISO } from '../utils/format';
 import { Modal } from '../components/Modal';
 
 interface ProcurementPageProps {
   isOnline: boolean;
+  can: (p: Permission) => boolean;
   notify: (msg: string) => void;
 }
 
-export function ProcurementPage({ isOnline, notify }: ProcurementPageProps) {
+export function ProcurementPage({ isOnline, can, notify }: ProcurementPageProps) {
   const [tab, setTab] = useState<'po' | 'do' | 'suppliers' | 'bq' | 'claims' | 'vo' | 'subcon'>('po');
   const [showPOModal, setShowPOModal] = useState(false);
   const [showDOModal, setShowDOModal] = useState(false);
@@ -216,12 +218,12 @@ export function ProcurementPage({ isOnline, notify }: ProcurementPageProps) {
           </p>
         </div>
         <div className="header-actions">
-          {tab === 'po' && (
+          {tab === 'po' && can('po:manage') && (
             <button type="button" className="btn btn-primary" onClick={() => setShowPOModal(true)}>
               <Plus size={15} /> Issue PO
             </button>
           )}
-          {tab === 'do' && (
+          {tab === 'do' && can('po:manage') && (
             <button type="button" className="btn btn-primary" onClick={() => setShowDOModal(true)}>
               <Plus size={15} /> Record DO / GRN
             </button>
@@ -231,12 +233,12 @@ export function ProcurementPage({ isOnline, notify }: ProcurementPageProps) {
               <Download size={15} /> Export BQ CSV
             </button>
           )}
-          {tab === 'claims' && (
+          {tab === 'claims' && can('qs:manage') && (
             <button type="button" className="btn btn-primary" onClick={() => setShowClaimModal(true)}>
               <Plus size={15} /> New Progress Claim
             </button>
           )}
-          {tab === 'vo' && (
+          {tab === 'vo' && can('qs:manage') && (
             <button type="button" className="btn btn-primary" onClick={() => setShowVOModal(true)}>
               <Plus size={15} /> New Variation Order
             </button>
@@ -402,9 +404,13 @@ export function ProcurementPage({ isOnline, notify }: ProcurementPageProps) {
                       </td>
                       <td className="text-right mono font-semibold">{formatRM(b.completedQty * b.unitRate)}</td>
                       <td className="text-right">
-                        <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleBQIncrement(b, b.unit === 'lot' ? 0.05 : 10)}>
-                          +{b.unit === 'lot' ? '0.05' : '10'}
-                        </button>
+                        {can('qs:manage') ? (
+                          <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleBQIncrement(b, b.unit === 'lot' ? 0.05 : 10)}>
+                            +{b.unit === 'lot' ? '0.05' : '10'}
+                          </button>
+                        ) : (
+                          <span className="text-muted" style={{ fontSize: 12 }}>View only</span>
+                        )}
                       </td>
                     </tr>
                   );

@@ -17,6 +17,7 @@ import type {
   SubcontractorClaim,
   Supplier,
   SyncQueueItem,
+  UserAccount,
   VariationOrder,
 } from '../types/erp';
 
@@ -39,6 +40,7 @@ export class BinaCoreDB extends Dexie {
   leaveRequests!: Table<LeaveRequest, string>;
   payroll!: Table<PayrollRecord, string>;
   syncQueue!: Table<SyncQueueItem, string>;
+  users!: Table<UserAccount, string>;
 
   constructor() {
     super('BinaCoreERP_MY');
@@ -62,10 +64,32 @@ export class BinaCoreDB extends Dexie {
       payroll: 'id, period, employeeId, status',
       syncQueue: 'id, entity, status, createdAt',
     });
+    // v2: login accounts with unique User IDs (e.g. BC-0007)
+    this.version(2).stores({
+      users: 'id, &userId, role, employeeId, status',
+    });
   }
 }
 
 export const db = new BinaCoreDB();
+
+/** Site coordinates used for GPS geofenced check-in (radius in metres). */
+const SITE_GEOFENCES: Record<string, { latitude: number; longitude: number; geofenceRadiusM: number }> = {
+  'proj-1': { latitude: 3.0466, longitude: 101.5582, geofenceRadiusM: 300 },
+  'proj-2': { latitude: 2.9613, longitude: 101.7556, geofenceRadiusM: 250 },
+  'proj-3': { latitude: 1.5353, longitude: 103.657, geofenceRadiusM: 200 },
+  'proj-4': { latitude: 5.3991, longitude: 100.3638, geofenceRadiusM: 300 },
+};
+
+export async function ensureSiteGeofences(): Promise<void> {
+  const projects = await db.projects.toArray();
+  for (const p of projects) {
+    const fence = SITE_GEOFENCES[p.id];
+    if (fence && p.latitude == null) {
+      await db.projects.update(p.id, fence);
+    }
+  }
+}
 
 export function createUuid(): string {
   if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {

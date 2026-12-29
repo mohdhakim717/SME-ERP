@@ -1,12 +1,15 @@
 import { useLiveQuery } from 'dexie-react-hooks';
 import { Bell, RefreshCw, Wifi, WifiOff } from 'lucide-react';
-import { db, flushSyncQueue } from '../db/database';
+import { db, ensureSiteGeofences, flushSyncQueue } from '../db/database';
 import { seedDatabaseIfEmpty } from '../db/seed';
+import { seedUsersIfEmpty } from '../auth/auth';
+import type { Permission } from '../auth/permissions';
 import { formatDate } from '../utils/format';
 
 interface SyncCenterPageProps {
   isOnline: boolean;
   simulatedOffline: boolean;
+  can: (p: Permission) => boolean;
   onToggleSimulatedOffline: () => void;
   notify: (msg: string) => void;
 }
@@ -14,6 +17,7 @@ interface SyncCenterPageProps {
 export function SyncCenterPage({
   isOnline,
   simulatedOffline,
+  can,
   onToggleSimulatedOffline,
   notify,
 }: SyncCenterPageProps) {
@@ -33,6 +37,8 @@ export function SyncCenterPage({
     await db.delete();
     await db.open();
     await seedDatabaseIfEmpty();
+    await seedUsersIfEmpty();
+    await ensureSiteGeofences();
     notify('Demo IndexedDB reset to fresh Malaysian contractor seed data.');
   }
 
@@ -101,9 +107,11 @@ export function SyncCenterPage({
             <button type="button" className="btn btn-secondary btn-sm" onClick={handleTestNotification}>
               <Bell size={14} /> Test Push Alert
             </button>
-            <button type="button" className="btn btn-danger btn-sm" onClick={handleResetDemo}>
-              Reset Demo Data
-            </button>
+            {can('system:reset') && (
+              <button type="button" className="btn btn-danger btn-sm" onClick={handleResetDemo}>
+                Reset Demo Data
+              </button>
+            )}
           </div>
         </div>
         <div className="table-wrap">
