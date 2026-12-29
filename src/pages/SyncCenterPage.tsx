@@ -45,7 +45,7 @@ export function SyncCenterPage({
     if (perm === 'granted') {
       new Notification('BinaCore ERP', {
         body: 'Sample push alert: PR-2612-014 requires Director approval.',
-        icon: '/pwa-icon.svg',
+        icon: './pwa-icon.svg',
       });
       notify('Notification triggered.');
     } else {

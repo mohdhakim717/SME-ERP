@@ -107,7 +107,7 @@ export default function App() {
 
       <aside className={`sidebar ${sidebarOpen ? 'open' : ''}`}>
         <div className="sidebar-brand">
-          <img src="/pwa-icon.svg" alt="BinaCore ERP" />
+          <img src="./pwa-icon.svg" alt="BinaCore ERP" />
           <div>
             <div className="brand-name">BinaCore ERP</div>
             <div className="brand-sub">MY Contractor Suite</div>
